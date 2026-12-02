@@ -3,7 +3,11 @@
 <head>
   
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://script.google.com https://*.googleusercontent.com; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <script>if (top !== self) { try { top.location = self.location; } catch (e) { document.documentElement.style.display = 'none'; } }</script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0b58e6">
   <title>Registro de asistencia AF7.G3</title>
@@ -402,16 +406,55 @@
 /* Conexión con Apps Script como servidor. Imita google.script.run para no tocar el resto del código. */
 (function () {
   const API = (window.APP_CONFIG && window.APP_CONFIG.API_UT1) || '';
+  let pase = null;
+  function verificar(pregunta, aviso) {
+    return new Promise(resolve => {
+      const el = (t, css, txt) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (txt) e.textContent = txt; return e; };
+      const f = el('div', 'position:fixed;inset:0;z-index:9999;background:rgba(8,20,40,.6);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto');
+      f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true'); f.setAttribute('aria-label', 'Verificación de seguridad');
+      const c = el('div', 'background:var(--card,#fff);color:var(--text,#111);border-radius:18px;padding:26px 22px 22px;max-width:380px;width:100%;box-shadow:0 18px 50px rgba(0,0,0,.35);text-align:center');
+      const ic = el('div', 'width:52px;height:52px;margin:0 auto 12px;border-radius:50%;background:rgba(11,88,230,.12);display:flex;align-items:center;justify-content:center');
+      ic.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0b58e6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 8.2-8 9-4.8-.8-8-4.5-8-9V6l8-3z"/><path d="M8.5 12.2l2.6 2.6 4.4-5"/></svg>';
+      const h = el('h3', 'margin:0 0 6px;font-size:19px', 'Verificación de seguridad');
+      const p = el('p', 'margin:0 0 16px;font-size:13px;line-height:1.45;color:var(--muted,#5b6b7f)', aviso);
+      const q = el('div', 'font-size:22px;font-weight:700;margin:0 0 12px;color:var(--title,#0b2a4a)', pregunta);
+      const i = document.createElement('input'); i.type = 'text'; i.inputMode = 'numeric'; i.autocomplete = 'off'; i.maxLength = 3; i.setAttribute('aria-label', pregunta);
+      i.style.cssText += ';text-align:center;font-size:22px;font-weight:700;letter-spacing:.15em';
+      const row = el('div', 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px');
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'main sec'; x.textContent = 'Cancelar';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'main'; b.textContent = 'Verificar';
+      [x, b].forEach(t => { t.style.cssText += ';margin:0;width:100%;min-height:48px;border-radius:12px'; });
+      const fin = v => { document.removeEventListener('keydown', esc, true); f.remove(); resolve(v); };
+      const esc = e => { if (e.key === 'Escape') fin(null); };
+      b.onclick = () => { const v = i.value.trim(); if (v) fin(v); else i.focus(); };
+      x.onclick = () => fin(null);
+      i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); b.onclick(); } });
+      document.addEventListener('keydown', esc, true);
+      row.append(x, b); c.append(ic, h, p, q, i, row); f.appendChild(c); document.body.appendChild(f); i.focus();
+    });
+  }
   function crear(ok, fail) {
     return new Proxy({}, { get: (_, k) => {
       if (k === 'withSuccessHandler') return f => crear(f, fail);
       if (k === 'withFailureHandler') return f => crear(ok, f);
       return (...args) => {
         if (!API || API.indexOf('PEGA') === 0) { fail && fail(new Error('Falta configurar el link del servidor.')); return; }
-        const intento = n => fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: k, args: args }) })
+        const intento = n => fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: k, args: args, reto: pase }) })
           .then(r => r.json())
-          .then(j => { if (j && j.__error) throw new Error(j.__error); ok && ok(j.data); })
-          .catch(e => { if (n < 1 && !(e && /permitida|inválida/.test(e.message))) return new Promise(r => setTimeout(r, 900)).then(() => intento(n + 1)); fail && fail(new Error(e && e.message && e.message !== 'Failed to fetch' ? e.message : 'Sin conexión. Revisa tu internet e inténtalo de nuevo.')); });
+          .then(j => {
+            if (j && j.__error) throw new Error(j.__error);
+            const d = j && j.data;
+            if (d && d.reto === true) {
+              pase = null;
+              return verificar(d.pregunta, d.msg || 'Por seguridad, resuelve esta verificación para continuar.').then(r => {
+                if (r === null) throw new Error('Verificación cancelada.');
+                pase = { id: d.id, r: r };
+                return intento(0);
+              });
+            }
+            ok && ok(d);
+          })
+          .catch(e => { if (n < 1 && !(e && /permitida|inválida|cancelada/.test(e.message))) return new Promise(r => setTimeout(r, 900)).then(() => intento(n + 1)); fail && fail(new Error(e && e.message && e.message !== 'Failed to fetch' ? e.message : 'Sin conexión. Revisa tu internet e inténtalo de nuevo.')); });
         intento(0);
       };
     } });
@@ -605,7 +648,13 @@
 
   function terminado(r) {
     NUM_OK = r.numId || '';
-    if (URL_FOLLETO) { $('folAbrir').href = URL_FOLLETO; show('folBox', true); }
+    if (URL_FOLLETO) {
+      $('folAbrir').href = URL_FOLLETO; show('folBox', true);
+      const f = r.folleto || {};
+      $('msgFol').className = 'msg';
+      if (f.enviado) { show('folEnviar', false); msg('msgFol', 'Te enviamos el folleto a ' + (f.correo || 'tu correo') + '. Revisa también la carpeta de spam.', true); }
+      else { show('folEnviar', true); $('folEnviar').textContent = 'No pudimos enviarlo. Reenviar a mi correo'; }
+    }
     $('okNombre').textContent = r.nombre;
     $('okUnidad').textContent = r.unidad + ' registrada';
     paso(3);
@@ -615,7 +664,7 @@
     const b = $('folEnviar'); b.disabled = true; b.textContent = 'Enviando...';
     $('msgFol').className = 'msg';
     google.script.run.withSuccessHandler(r => {
-      b.disabled = false; b.textContent = 'Enviarlo a mi correo';
+      b.disabled = false; b.textContent = 'Reenviar a mi correo';
       if (!r.ok) { msg('msgFol', r.msg, false); return; }
       msg('msgFol', r.msg || ('Te lo enviamos a ' + r.correo + '. Revisa también la carpeta de spam.'), true);
     }).withFailureHandler(() => { b.disabled = false; b.textContent = 'Enviarlo a mi correo'; msg('msgFol', 'No se pudo enviar. Intenta de nuevo.', false); }).apiEnviarFolleto(NUM_OK);
