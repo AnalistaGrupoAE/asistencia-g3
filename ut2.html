@@ -11,8 +11,10 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0b58e6">
   <title>Registro de asistencia AF7.G3</title>
+  <link rel="preconnect" href="https://script.google.com">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"></noscript>
   <style>
     :root {
       color-scheme: light;
@@ -224,7 +226,7 @@
 </header>
 
 <main class="wrap">
-  <section class="sc sc-1 hide" id="paso1">
+  <section class="sc sc-1" id="paso1">
     <div class="sc-body">
       <h3>¿Cuál es tu documento?</h3>
       <label for="tipoDoc">Tipo de documento</label>
@@ -352,6 +354,8 @@
 
       <div class="step">
         <h3>Sobre tu formación</h3>
+        <div class="msg" id="folAviso" role="status"></div>
+        <button type="button" class="main sec hide" id="folReenviar" style="margin:10px 0 0">Reenviar el folleto</button>
         <span class="q">¿Recibiste tu material de formación?</span>
         <div class="opts">
           <label class="opt verde"><input type="radio" name="material" value="SI"> Sí</label>
@@ -583,7 +587,8 @@
   let PIDE_CODIGO = false;
 
   function aplicarSesion(r) {
-    if (!r.ok) { $('titulo').textContent = 'Sesión no disponible'; msg('msgSes', r.msg, false); return; }
+    $('msgSes').className = 'msg'; $('chips').innerHTML = '';
+    if (!r.ok) { paso(0); $('titulo').textContent = 'Sesión no disponible'; msg('msgSes', r.msg, false); return; }
     if (r.nombreAF && r.nombreAF.length > 30) $('titulo').textContent = r.nombreAF;
     DEPTO_FIJO = r.departamento || '';
     DEPTOS_LISTA = r.departamentos || [];
@@ -595,16 +600,38 @@
     show('codBox', PIDE_CODIGO);
     URL_FOLLETO = r.urlFolleto || '';
     if (r.urlHabeas) { $('habeasLink').href = r.urlHabeas; show('habeasLinkWrap', true); }
-    if (!r.abierta) { msg('msgSes', r.msg, false); return; }
-    paso(1);
+    if (!r.abierta) { paso(0); msg('msgSes', r.msg, false); return; }
+    if (!['paso1', 'corto', 'form', 'fin'].some(i => !$(i).classList.contains('hide'))) paso(1);
   }
-  const INIT = null;
-  if (INIT) aplicarSesion(INIT);
-  else google.script.run.withSuccessHandler(aplicarSesion).withFailureHandler(e => msg('msgSes', 'Error: ' + e.message, false)).apiSesion();
+  // El formulario sale al instante. La configuración se guarda en el navegador y se confirma en segundo plano.
+  let SES_LISTA = false;
+  const ESPERA = [];
+  const CK = 'ses_' + String((window.APP_CONFIG && window.APP_CONFIG.API_UT2) || '').slice(-16);
+  try {
+    const c = JSON.parse(localStorage.getItem(CK) || 'null');
+    if (c && c.r && c.r.ok && !(c.r.abierta === false && Date.now() - c.t < 600000)) aplicarSesion(c.r);
+  } catch (e) {}
+  function pedirSesion(n) {
+    google.script.run.withSuccessHandler(r => {
+      try { if (r && r.ok) localStorage.setItem(CK, JSON.stringify({ t: Date.now(), r: r })); } catch (e) {}
+      aplicarSesion(r);
+      SES_LISTA = true;
+      ESPERA.splice(0).forEach(fn => fn());
+    }).withFailureHandler(e => {
+      if (n < 1) { setTimeout(() => pedirSesion(n + 1), 1200); return; }
+      paso(0); msg('msgSes', 'No se pudo cargar el formulario. Revisa tu conexión y recarga la página.', false);
+    }).apiSesion();
+  }
+  pedirSesion(0);
   // Calienta el servidor y las cachés mientras la persona escribe su documento.
   try { google.script.run.withSuccessHandler(() => {}).withFailureHandler(() => {}).apiCalentar(); } catch (e) {}
 
   function buscar() {
+    if (!SES_LISTA) {
+      $('btnBuscar').disabled = true; $('btnBuscar').textContent = 'Cargando...';
+      ESPERA.push(() => { $('btnBuscar').disabled = false; $('btnBuscar').textContent = 'Continuar'; buscar(); });
+      return;
+    }
     $('msg1').className = 'msg';
     const doc = $('doc').value.replace(/\D/g, '');
     const cod = $('codigo').value.trim();
@@ -751,11 +778,28 @@
   }
   $('btnAtras').onclick = () => { if (P === 0) paso(1); else irPaso(P - 1); };
 
+  // Al terminar el paso de contacto se envía el folleto, para que ya esté en su correo cuando responda si recibió el material.
+  let FOL_A = '';
+  function folEstado(t, tipo) { const e = $('folAviso'); e.textContent = t; e.className = 'msg ' + tipo; }
+  function folletoAlCorreo(reenviar) {
+    const correo = $('correo').value.trim().toLowerCase();
+    if (!URL_FOLLETO || !correo || (correo === FOL_A && !reenviar)) return;
+    FOL_A = correo; show('folReenviar', false);
+    folEstado('Estamos enviando el folleto a tu correo...', 'ok');
+    google.script.run.withSuccessHandler(r => {
+      if (r && r.ok) { folEstado('Te enviamos el folleto a ' + (r.correo || 'tu correo') + '. Revisa también la carpeta de spam y marca Sí cuando te llegue.', 'ok'); }
+      else { FOL_A = ''; folEstado((r && r.msg) || 'No pudimos enviarlo ahora.', 'err'); show('folReenviar', true); }
+    }).withFailureHandler(() => {
+      FOL_A = ''; folEstado('No pudimos enviarlo ahora. Puedes reenviarlo o seguir con tu registro.', 'err'); show('folReenviar', true);
+    }).apiFolletoCorreo({ numId: DOC, correo: correo, nombres: $('nombres').value.trim(), reenviar: !!reenviar });
+  }
+  $('folReenviar').onclick = () => folletoAlCorreo(true);
+
   $('form').addEventListener('submit', ev => {
     ev.preventDefault();
     const e = validar(P);
     if (e) { msg('msg', e, false); return; }
-    if (P < PASOS.length - 1) { irPaso(P + 1); return; }
+    if (P < PASOS.length - 1) { if (P === 1) folletoAlCorreo(false); irPaso(P + 1); return; }
     const d = {
       tipoId: $('tipoId').value, numId: $('numId').value.replace(/\D/g, ''),
       nombres: $('nombres').value.trim(), apellidos: $('apellidos').value.trim(),
