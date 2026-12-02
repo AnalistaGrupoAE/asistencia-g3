@@ -627,11 +627,6 @@
   try { google.script.run.withSuccessHandler(() => {}).withFailureHandler(() => {}).apiCalentar(); } catch (e) {}
 
   function buscar() {
-    if (!SES_LISTA) {
-      $('btnBuscar').disabled = true; $('btnBuscar').textContent = 'Cargando...';
-      ESPERA.push(() => { $('btnBuscar').disabled = false; $('btnBuscar').textContent = 'Continuar'; buscar(); });
-      return;
-    }
     $('msg1').className = 'msg';
     const doc = $('doc').value.replace(/\D/g, '');
     const cod = $('codigo').value.trim();
